@@ -3,6 +3,7 @@ package io.github.gracegrc.regulatoryapi.domain.controller;
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryAuthorityRequestDto;
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryAuthorityResponseDto;
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryAuthorityUpdateRequestDto;
+import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryFileContentRequestDto;
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryFileRequestDto;
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryFileResponseDto;
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryFileUpdateRequestDto;
@@ -12,6 +13,7 @@ import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryFrameworkUpda
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryRequirementRequestDto;
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryRequirementResponseDto;
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryRequirementUpdateRequestDto;
+import io.github.gracegrc.regulatoryapi.domain.model.entity.IngestionStatus;
 import io.github.gracegrc.regulatoryapi.domain.service.AuthorityService;
 import io.github.gracegrc.regulatoryapi.domain.service.FileService;
 import io.github.gracegrc.regulatoryapi.domain.service.FrameworkService;
@@ -127,6 +129,18 @@ public class RegulatoryApiController {
 	public RegulatoryFileResponseDto updateFile(@PathVariable UUID id,
 			@Valid @RequestBody RegulatoryFileUpdateRequestDto request) {
 		return fileService.update(id, request);
+	}
+
+	@PutMapping("/files/{id}/content")
+	public RegulatoryFileResponseDto storeFileContent(@PathVariable UUID id,
+			@Valid @RequestBody RegulatoryFileContentRequestDto request) {
+		return fileService.storeContent(id, request);
+	}
+
+	@PutMapping("/files/{id}/ingestion-status/{status}")
+	public RegulatoryFileResponseDto updateFileIngestionStatus(@PathVariable UUID id,
+			@PathVariable IngestionStatus status) {
+		return fileService.updateIngestionStatus(id, status);
 	}
 
 	@DeleteMapping("/files/{id}")

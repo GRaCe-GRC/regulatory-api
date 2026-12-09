@@ -66,12 +66,38 @@ that still has files.
 | `POST /api/v1/files` | `frameworkId`, `title`, `sourceUrl`, `versionLabel`, `publicationDate`, `createdBy` | `201`, empty body, `Location` header with the new file's URL |
 | `GET /api/v1/files?frameworkId=` | | `200` with the list of files, all of them or only the framework's |
 | `GET /api/v1/files/{id}` | | `200` with the file |
-| `PUT /api/v1/files/{id}` | `title`, `sourceUrl`, `versionLabel`, `publicationDate` | `200` with the file (`frameworkId`, `createdAt` and `createdBy` never change) |
+| `PUT /api/v1/files/{id}` | `title`, `sourceUrl`, `versionLabel`, `publicationDate` | `200` with the file (`frameworkId`, the storage fields, `ingestionStatus`, `createdAt` and `createdBy` never change) |
+| `PUT /api/v1/files/{id}/content` | `objectKey`, `contentType`, `sizeBytes`, `sha256`, `originalFileName`, `acquisitionMethod`, `storedBy` | `200` with the file, now `STORED` |
+| `PUT /api/v1/files/{id}/ingestion-status/{status}` | | `200` with the file |
 | `DELETE /api/v1/files/{id}` | | `204` |
 
 A file is one published version of a framework. `sourceUrl`, `versionLabel` and `publicationDate`
 (`YYYY-MM-DD`) are optional. Errors: `404` for an unknown id or `frameworkId`, `409` when deleting
 a file that still has requirements.
+
+Every file also has its original's storage fields: `ingestionStatus`, `objectKey`, `contentType`,
+`sizeBytes`, `sha256`, `originalFileName`, `acquisitionMethod`, `storedAt`, `storedBy` and
+`ingestedAt` (`null` until set). A new file is `AWAITING_CONTENT`.
+
+| From | To | Through |
+|---|---|---|
+| (new file) | `AWAITING_CONTENT` | `POST /api/v1/files` |
+| `AWAITING_CONTENT` | `STORED` | `PUT /api/v1/files/{id}/content`, which also sets `storedAt` |
+| `STORED` | `INGESTED` | `PUT /api/v1/files/{id}/ingestion-status/INGESTED`, which also sets `ingestedAt` |
+
+- `PUT .../content` on a file that already has content changes nothing and returns `200` when
+  `sha256` is the stored one, and returns `409` when it is another. Only one of two concurrent
+  uploads can store its content.
+- `PUT .../ingestion-status/{status}` with the file's current status changes nothing and returns
+  `200`; any change not in the table returns `409`.
+- `400` for invalid input: `sha256` is 64 lower-case hex characters, `sizeBytes` is greater than 0,
+  `acquisitionMethod` is `UPLOAD` or `FETCH`, and `{status}` is `AWAITING_CONTENT`, `STORED` or
+  `INGESTED` (an unknown value returns `errors.status`). `409` for an `objectKey` that another file
+  uses.
+
+```bash
+curl -s -X PUT http://localhost:8080/api/v1/files/{id}/ingestion-status/INGESTED
+```
 
 ## Requirements API
 
@@ -107,6 +133,7 @@ The defaults match the sandbox and are for local use only.
 | `frameworks` | `V2__create_frameworks.sql` |
 | `files` | `V3__create_files.sql` |
 | `requirements` | `V4__create_requirements.sql` |
+| `files` (storage fields) | `V5__add_file_content.sql` |
 
 ## Test and build
 ```bash

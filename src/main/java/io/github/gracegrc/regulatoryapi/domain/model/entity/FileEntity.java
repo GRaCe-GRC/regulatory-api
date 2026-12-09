@@ -15,6 +15,16 @@ public record FileEntity(
 		String sourceUrl,
 		String versionLabel,
 		LocalDate publicationDate,
+		@InsertOnlyProperty IngestionStatus ingestionStatus,
+		@InsertOnlyProperty String objectKey,
+		@InsertOnlyProperty String contentType,
+		@InsertOnlyProperty Long sizeBytes,
+		@InsertOnlyProperty String sha256,
+		@InsertOnlyProperty String originalFileName,
+		@InsertOnlyProperty String acquisitionMethod,
+		@InsertOnlyProperty Instant storedAt,
+		@InsertOnlyProperty String storedBy,
+		@InsertOnlyProperty Instant ingestedAt,
 		@InsertOnlyProperty Instant createdAt,
 		@InsertOnlyProperty String createdBy) {
 }
