@@ -9,12 +9,15 @@ import static org.mockito.BDDMockito.willThrow;
 
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryRequirementRequestDto;
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryRequirementResponseDto;
+import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryRequirementReviewRequestDto;
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryRequirementUpdateRequestDto;
+import io.github.gracegrc.regulatoryapi.domain.model.entity.ReviewStatus;
 import io.github.gracegrc.regulatoryapi.domain.model.exception.FileNotFoundException;
 import io.github.gracegrc.regulatoryapi.domain.model.exception.ParentRequirementInAnotherFileException;
 import io.github.gracegrc.regulatoryapi.domain.model.exception.RequirementAlreadyExistsException;
 import io.github.gracegrc.regulatoryapi.domain.model.exception.RequirementHasChildrenException;
 import io.github.gracegrc.regulatoryapi.domain.model.exception.RequirementNotFoundException;
+import io.github.gracegrc.regulatoryapi.domain.model.exception.RequirementStatusUnchangedException;
 import io.github.gracegrc.regulatoryapi.domain.service.AuthorityService;
 import io.github.gracegrc.regulatoryapi.domain.service.FileService;
 import io.github.gracegrc.regulatoryapi.domain.service.FrameworkService;
@@ -45,11 +48,17 @@ class RegulatoryApiControllerRequirementsTest {
 
 	private static final RegulatoryRequirementRequestDto REQUEST = new RegulatoryRequirementRequestDto(FILE_ID,
 			PARENT_ID, "164.308(a)(4)(i)", "Isolating health care clearinghouse functions",
-			"Implement policies and procedures.", "admin-console");
+			"Implement policies and procedures.", null, "admin-console");
 
 	private static final RegulatoryRequirementResponseDto REQUIREMENT = new RegulatoryRequirementResponseDto(ID,
 			FILE_ID, PARENT_ID, "164.308(a)(4)(i)", "Isolating health care clearinghouse functions",
-			"Implement policies and procedures.", Instant.parse("2026-10-01T10:15:30Z"), "admin-console");
+			"Implement policies and procedures.", ReviewStatus.APPROVED, null, null, null,
+			Instant.parse("2026-10-01T10:15:30Z"), "admin-console");
+
+	private static final RegulatoryRequirementResponseDto REJECTED = new RegulatoryRequirementResponseDto(ID, FILE_ID,
+			PARENT_ID, "164.308(a)(4)(i)", null, null, ReviewStatus.REJECTED, "expert",
+			Instant.parse("2026-10-02T09:00:00Z"), "Too broad", Instant.parse("2026-10-01T10:15:30Z"),
+			"admin-console");
 
 	@Autowired
 	private MockMvcTester mvc;
@@ -75,6 +84,33 @@ class RegulatoryApiControllerRequirementsTest {
 			.hasHeader("Location", "http://localhost/api/v1/requirements/" + ID)
 			.body()
 			.isEmpty();
+	}
+
+	@Test
+	void postWithAStatusPassesIt() {
+		RegulatoryRequirementRequestDto pending = new RegulatoryRequirementRequestDto(FILE_ID, PARENT_ID,
+				"164.308(a)(4)(i)", "Isolating health care clearinghouse functions",
+				"Implement policies and procedures.", ReviewStatus.PENDING, "admin-console");
+		given(requirementService.create(pending)).willReturn(ID);
+
+		assertThat(mvc.post()
+			.uri("/api/v1/requirements")
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(BODY.replace("\"createdBy\"", "\"status\":\"PENDING\",\"createdBy\"")))
+			.hasStatus(HttpStatus.CREATED);
+	}
+
+	@Test
+	void postWithAnUnknownStatusReturnsBadRequestWithTheStatusError() {
+		assertThat(mvc.post()
+			.uri("/api/v1/requirements")
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(BODY.replace("\"createdBy\"", "\"status\":\"MAYBE\",\"createdBy\"")))
+			.hasStatus(HttpStatus.BAD_REQUEST)
+			.bodyJson()
+			.isLenientlyEqualTo(
+					"{\"status\":400,\"errors\":{\"status\":\"must be one of PENDING, APPROVED, REJECTED\"}}");
+		then(requirementService).shouldHaveNoInteractions();
 	}
 
 	@Test
@@ -126,7 +162,7 @@ class RegulatoryApiControllerRequirementsTest {
 
 	@Test
 	void getReturnsTheList() {
-		given(requirementService.findAll(null, null)).willReturn(List.of(REQUIREMENT));
+		given(requirementService.findAll(null, null, null)).willReturn(List.of(REQUIREMENT));
 
 		assertThat(mvc.get().uri("/api/v1/requirements")).hasStatusOk()
 			.bodyJson()
@@ -135,7 +171,7 @@ class RegulatoryApiControllerRequirementsTest {
 
 	@Test
 	void getWithAFileIdAndAParentIdPassesBothFilters() {
-		given(requirementService.findAll(FILE_ID, PARENT_ID)).willReturn(List.of(REQUIREMENT));
+		given(requirementService.findAll(FILE_ID, PARENT_ID, null)).willReturn(List.of(REQUIREMENT));
 
 		assertThat(mvc.get()
 			.uri("/api/v1/requirements")
@@ -144,6 +180,35 @@ class RegulatoryApiControllerRequirementsTest {
 			.bodyJson()
 			.isLenientlyEqualTo("[{\"id\":\"" + ID + "\",\"fileId\":\"" + FILE_ID + "\",\"parentRequirementId\":\""
 					+ PARENT_ID + "\"}]");
+	}
+
+	@Test
+	void getWithAStatusAndAFileIdPassesBothFilters() {
+		given(requirementService.findAll(FILE_ID, null, ReviewStatus.REJECTED)).willReturn(List.of(REJECTED));
+
+		assertThat(mvc.get().uri("/api/v1/requirements").param("fileId", FILE_ID.toString()).param("status", "REJECTED"))
+			.hasStatusOk()
+			.bodyJson()
+			.isLenientlyEqualTo("[{\"id\":\"" + ID + "\",\"status\":\"REJECTED\"}]");
+	}
+
+	@Test
+	void getWithAnUnknownStatusReturnsBadRequestWithTheStatusError() {
+		assertThat(mvc.get().uri("/api/v1/requirements").param("status", "MAYBE")).hasStatus(HttpStatus.BAD_REQUEST)
+			.bodyJson()
+			.isLenientlyEqualTo(
+					"{\"status\":400,\"errors\":{\"status\":\"must be one of PENDING, APPROVED, REJECTED\"}}");
+		then(requirementService).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void getByIdReturnsTheRequirementWithItsReviewFields() {
+		given(requirementService.findById(ID)).willReturn(REJECTED);
+
+		assertThat(mvc.get().uri("/api/v1/requirements/{id}", ID)).hasStatusOk()
+			.bodyJson()
+			.isLenientlyEqualTo("{\"id\":\"" + ID + "\",\"status\":\"REJECTED\",\"reviewedBy\":\"expert\","
+					+ "\"reviewedAt\":\"2026-10-02T09:00:00Z\",\"reviewComment\":\"Too broad\"}");
 	}
 
 	@Test
@@ -169,7 +234,8 @@ class RegulatoryApiControllerRequirementsTest {
 	@Test
 	void putUpdatesTheRequirement() {
 		RegulatoryRequirementResponseDto updated = new RegulatoryRequirementResponseDto(ID, FILE_ID, PARENT_ID,
-				"164.308(a)(4)(ii)", null, null, REQUIREMENT.createdAt(), "admin-console");
+				"164.308(a)(4)(ii)", null, null, ReviewStatus.APPROVED, null, null, null, REQUIREMENT.createdAt(),
+				"admin-console");
 		given(requirementService.update(ID, new RegulatoryRequirementUpdateRequestDto("164.308(a)(4)(ii)", null, null)))
 			.willReturn(updated);
 
@@ -203,6 +269,75 @@ class RegulatoryApiControllerRequirementsTest {
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{\"provisionRef\":\"164.308(a)(4)(ii)\"}"))
 			.hasStatus(HttpStatus.NOT_FOUND);
+	}
+
+	@Test
+	void putReviewReturnsTheReviewedRequirement() {
+		given(requirementService.review(ID,
+				new RegulatoryRequirementReviewRequestDto(ReviewStatus.REJECTED, "expert", "Too broad")))
+			.willReturn(REJECTED);
+
+		assertThat(mvc.put()
+			.uri("/api/v1/requirements/{id}/review", ID)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"status\":\"REJECTED\",\"reviewedBy\":\"expert\",\"comment\":\"Too broad\"}"))
+			.hasStatusOk()
+			.bodyJson()
+			.isLenientlyEqualTo("{\"id\":\"" + ID + "\",\"status\":\"REJECTED\",\"reviewedBy\":\"expert\","
+					+ "\"reviewComment\":\"Too broad\"}");
+	}
+
+	@Test
+	void putReviewWithInvalidFieldsReturnsBadRequestWithTheErrors() {
+		assertThat(mvc.put()
+			.uri("/api/v1/requirements/{id}/review", ID)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"reviewedBy\":\"\",\"comment\":\"" + "x".repeat(2001) + "\"}"))
+			.hasStatus(HttpStatus.BAD_REQUEST)
+			.bodyJson()
+			.isLenientlyEqualTo("{\"status\":400,\"errors\":{\"status\":\"must not be null\","
+					+ "\"reviewedBy\":\"must not be blank\",\"comment\":\"size must be between 0 and 2000\"}}");
+		then(requirementService).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void putReviewWithAnUnknownStatusReturnsBadRequestWithTheStatusError() {
+		assertThat(mvc.put()
+			.uri("/api/v1/requirements/{id}/review", ID)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"status\":\"MAYBE\",\"reviewedBy\":\"expert\"}"))
+			.hasStatus(HttpStatus.BAD_REQUEST)
+			.bodyJson()
+			.isLenientlyEqualTo(
+					"{\"status\":400,\"errors\":{\"status\":\"must be one of PENDING, APPROVED, REJECTED\"}}");
+		then(requirementService).shouldHaveNoInteractions();
+	}
+
+	@Test
+	void putReviewWithAnUnknownIdReturnsNotFound() {
+		given(requirementService.review(eq(ID), any())).willThrow(new RequirementNotFoundException(ID));
+
+		assertThat(mvc.put()
+			.uri("/api/v1/requirements/{id}/review", ID)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"status\":\"APPROVED\",\"reviewedBy\":\"expert\"}"))
+			.hasStatus(HttpStatus.NOT_FOUND)
+			.bodyJson()
+			.isLenientlyEqualTo("{\"status\":404,\"detail\":\"Requirement " + ID + " not found\"}");
+	}
+
+	@Test
+	void putReviewToTheCurrentStatusReturnsConflict() {
+		given(requirementService.review(eq(ID), any()))
+			.willThrow(new RequirementStatusUnchangedException(ID, ReviewStatus.APPROVED));
+
+		assertThat(mvc.put()
+			.uri("/api/v1/requirements/{id}/review", ID)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"status\":\"APPROVED\",\"reviewedBy\":\"expert\"}"))
+			.hasStatus(HttpStatus.CONFLICT)
+			.bodyJson()
+			.isLenientlyEqualTo("{\"status\":409,\"detail\":\"Requirement " + ID + " is already APPROVED.\"}");
 	}
 
 	@Test

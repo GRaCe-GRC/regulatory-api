@@ -14,6 +14,10 @@ public record RequirementEntity(
 		String provisionRef,
 		String heading,
 		String text,
+		ReviewStatus status,
+		String reviewedBy,
+		Instant reviewedAt,
+		String reviewComment,
 		@InsertOnlyProperty Instant createdAt,
 		@InsertOnlyProperty String createdBy) {
 }

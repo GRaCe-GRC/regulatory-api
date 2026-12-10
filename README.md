@@ -2,7 +2,7 @@
 
 Inner API for regulatory files and requirements (Regulatory database).
 
-> **Status:** CRUD for regulatory authorities, frameworks, files and requirements in the `regulatory` database.
+> **Status:** CRUD for regulatory authorities, frameworks, files and requirements in the `regulatory` database, and the review of requirements.
 
 ## Stack
 - Java (latest LTS at setup), Spring Boot (latest stable at setup)
@@ -103,10 +103,11 @@ curl -s -X PUT http://localhost:8080/api/v1/files/{id}/ingestion-status/INGESTED
 
 | Method and path | Body | Response |
 |---|---|---|
-| `POST /api/v1/requirements` | `fileId`, `parentRequirementId`, `provisionRef`, `heading`, `text`, `createdBy` | `201`, empty body, `Location` header with the new requirement's URL |
-| `GET /api/v1/requirements?fileId=&parentId=` | | `200` with the list of requirements; each filter is optional |
+| `POST /api/v1/requirements` | `fileId`, `parentRequirementId`, `provisionRef`, `heading`, `text`, `status`, `createdBy` | `201`, empty body, `Location` header with the new requirement's URL |
+| `GET /api/v1/requirements?fileId=&parentId=&status=` | | `200` with the list of requirements; each filter is optional and they combine |
 | `GET /api/v1/requirements/{id}` | | `200` with the requirement |
-| `PUT /api/v1/requirements/{id}` | `provisionRef`, `heading`, `text` | `200` with the requirement (`fileId`, `parentRequirementId`, `createdAt` and `createdBy` never change) |
+| `PUT /api/v1/requirements/{id}` | `provisionRef`, `heading`, `text` | `200` with the requirement (`fileId`, `parentRequirementId`, `status`, the review fields, `createdAt` and `createdBy` never change) |
+| `PUT /api/v1/requirements/{id}/review` | `status`, `reviewedBy`, `comment` | `200` with the requirement |
 | `DELETE /api/v1/requirements/{id}` | | `204` |
 
 A requirement is one provision of a file, for example `164.308(a)(4)(i)`. Requirements form a tree
@@ -114,6 +115,26 @@ inside the file: `parentRequirementId` is optional and must be a requirement of 
 `heading` and `text` are optional. Errors: `400` when the parent is in another file, `404` for an
 unknown id, `fileId` or `parentRequirementId`, `409` for a `provisionRef` that the file already
 uses or when deleting a requirement that still has child requirements.
+
+Every requirement has a review `status` (`PENDING`, `APPROVED` or `REJECTED`) and the latest
+review's `reviewedBy`, `reviewedAt` and `reviewComment` (`null` until the first review). `status`
+is optional on `POST` and defaults to `APPROVED` (entered by hand); the regulatory engine creates
+`PENDING` requirements.
+
+- `PUT .../review` changes the status to any other status (approve, reject or reopen), sets
+  `reviewedBy` and `comment` from the body and `reviewedAt` to now. Every review overwrites the
+  previous one. The review is saved like an edit (the repository's `save`), and an edit keeps the
+  status and the review fields as they are. Setting the current status again returns `409` "Requirement {id} is already
+  {status}.", which also tells a second reviewer that someone else got there first.
+- `400` for a missing or unknown `status` (an unknown value returns `errors.status`, also on `POST`
+  and in the `?status=` filter), a blank `reviewedBy` (up to 255 characters) or a `comment` over
+  2000 characters.
+
+```bash
+curl -s -X PUT -H 'Content-Type: application/json' \
+  -d '{"status":"REJECTED","reviewedBy":"me","comment":"Too broad"}' \
+  http://localhost:8080/api/v1/requirements/{id}/review
+```
 
 ## Database
 
@@ -134,6 +155,7 @@ The defaults match the sandbox and are for local use only.
 | `files` | `V3__create_files.sql` |
 | `requirements` | `V4__create_requirements.sql` |
 | `files` (storage fields) | `V5__add_file_content.sql` |
+| `requirements` (review fields) | `V6__add_review_to_requirements.sql` |
 
 ## Test and build
 ```bash

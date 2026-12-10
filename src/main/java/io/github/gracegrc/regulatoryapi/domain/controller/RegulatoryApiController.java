@@ -12,8 +12,10 @@ import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryFrameworkResp
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryFrameworkUpdateRequestDto;
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryRequirementRequestDto;
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryRequirementResponseDto;
+import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryRequirementReviewRequestDto;
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryRequirementUpdateRequestDto;
 import io.github.gracegrc.regulatoryapi.domain.model.entity.IngestionStatus;
+import io.github.gracegrc.regulatoryapi.domain.model.entity.ReviewStatus;
 import io.github.gracegrc.regulatoryapi.domain.service.AuthorityService;
 import io.github.gracegrc.regulatoryapi.domain.service.FileService;
 import io.github.gracegrc.regulatoryapi.domain.service.FrameworkService;
@@ -156,8 +158,8 @@ public class RegulatoryApiController {
 
 	@GetMapping("/requirements")
 	public List<RegulatoryRequirementResponseDto> findAllRequirements(@RequestParam(required = false) UUID fileId,
-			@RequestParam(required = false) UUID parentId) {
-		return requirementService.findAll(fileId, parentId);
+			@RequestParam(required = false) UUID parentId, @RequestParam(required = false) ReviewStatus status) {
+		return requirementService.findAll(fileId, parentId, status);
 	}
 
 	@GetMapping("/requirements/{id}")
@@ -169,6 +171,12 @@ public class RegulatoryApiController {
 	public RegulatoryRequirementResponseDto updateRequirement(@PathVariable UUID id,
 			@Valid @RequestBody RegulatoryRequirementUpdateRequestDto request) {
 		return requirementService.update(id, request);
+	}
+
+	@PutMapping("/requirements/{id}/review")
+	public RegulatoryRequirementResponseDto reviewRequirement(@PathVariable UUID id,
+			@Valid @RequestBody RegulatoryRequirementReviewRequestDto request) {
+		return requirementService.review(id, request);
 	}
 
 	@DeleteMapping("/requirements/{id}")
