@@ -10,13 +10,16 @@ import static org.mockito.Mockito.never;
 
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryRequirementRequestDto;
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryRequirementResponseDto;
+import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryRequirementReviewRequestDto;
 import io.github.gracegrc.regulatoryapi.domain.model.dto.RegulatoryRequirementUpdateRequestDto;
 import io.github.gracegrc.regulatoryapi.domain.model.entity.RequirementEntity;
+import io.github.gracegrc.regulatoryapi.domain.model.entity.ReviewStatus;
 import io.github.gracegrc.regulatoryapi.domain.model.exception.FileNotFoundException;
 import io.github.gracegrc.regulatoryapi.domain.model.exception.ParentRequirementInAnotherFileException;
 import io.github.gracegrc.regulatoryapi.domain.model.exception.RequirementAlreadyExistsException;
 import io.github.gracegrc.regulatoryapi.domain.model.exception.RequirementHasChildrenException;
 import io.github.gracegrc.regulatoryapi.domain.model.exception.RequirementNotFoundException;
+import io.github.gracegrc.regulatoryapi.domain.model.exception.RequirementStatusUnchangedException;
 import io.github.gracegrc.regulatoryapi.domain.repository.FileRepository;
 import io.github.gracegrc.regulatoryapi.domain.repository.RequirementRepository;
 import java.time.Instant;
@@ -44,12 +47,15 @@ class RequirementServiceImplTest {
 
 	private static final Instant CREATED_AT = Instant.parse("2026-10-01T10:15:30Z");
 
+	private static final Instant REVIEWED_AT = Instant.parse("2026-10-02T09:00:00Z");
+
 	private static final RequirementEntity PARENT = new RequirementEntity(PARENT_ID, FILE_ID, null, "164.308(a)(4)",
-			"Information access management", null, CREATED_AT, "admin-console");
+			"Information access management", null, ReviewStatus.PENDING, null, null, null, CREATED_AT,
+			"admin-console");
 
 	private static final RequirementEntity EXISTING = new RequirementEntity(ID, FILE_ID, PARENT_ID,
 			"164.308(a)(4)(i)", "Isolating health care clearinghouse functions", "Implement policies and procedures.",
-			CREATED_AT, "admin-console");
+			ReviewStatus.APPROVED, null, null, null, CREATED_AT, "admin-console");
 
 	@Mock
 	private RequirementRepository requirementRepository;
@@ -64,18 +70,23 @@ class RequirementServiceImplTest {
 	private ArgumentCaptor<RequirementEntity> saved;
 
 	private static RegulatoryRequirementRequestDto request(UUID parentRequirementId) {
+		return request(parentRequirementId, null);
+	}
+
+	private static RegulatoryRequirementRequestDto request(UUID parentRequirementId, ReviewStatus status) {
 		return new RegulatoryRequirementRequestDto(FILE_ID, parentRequirementId, "164.308(a)(4)(i)",
-				"Isolating health care clearinghouse functions", "Implement policies and procedures.",
+				"Isolating health care clearinghouse functions", "Implement policies and procedures.", status,
 				"admin-console");
 	}
 
 	@Test
-	void createSavesATopLevelRequirementWithTheCurrentTime() {
+	void createSavesATopLevelApprovedRequirementWithTheCurrentTime() {
 		given(fileRepository.existsById(FILE_ID)).willReturn(true);
 		given(requirementRepository.save(any())).willAnswer(invocation -> {
 			RequirementEntity entity = invocation.getArgument(0);
 			return new RequirementEntity(ID, entity.fileId(), entity.parentRequirementId(), entity.provisionRef(),
-					entity.heading(), entity.text(), entity.createdAt(), entity.createdBy());
+					entity.heading(), entity.text(), entity.status(), null, null, null, entity.createdAt(),
+					entity.createdBy());
 		});
 		Instant before = Instant.now();
 
@@ -86,9 +97,24 @@ class RequirementServiceImplTest {
 		assertThat(saved.getValue().id()).isNull();
 		assertThat(saved.getValue().fileId()).isEqualTo(FILE_ID);
 		assertThat(saved.getValue().parentRequirementId()).isNull();
+		assertThat(saved.getValue().status()).isEqualTo(ReviewStatus.APPROVED);
+		assertThat(saved.getValue().reviewedBy()).isNull();
+		assertThat(saved.getValue().reviewedAt()).isNull();
+		assertThat(saved.getValue().reviewComment()).isNull();
 		assertThat(saved.getValue().createdAt()).isBetween(before, Instant.now());
 		assertThat(saved.getValue().createdBy()).isEqualTo("admin-console");
 		assertThat(id).isEqualTo(ID);
+	}
+
+	@Test
+	void createWithAStatusSavesThatStatus() {
+		given(fileRepository.existsById(FILE_ID)).willReturn(true);
+		given(requirementRepository.save(any())).willReturn(EXISTING);
+
+		requirementService.create(request(null, ReviewStatus.PENDING));
+
+		then(requirementRepository).should().save(saved.capture());
+		assertThat(saved.getValue().status()).isEqualTo(ReviewStatus.PENDING);
 	}
 
 	@Test
@@ -126,7 +152,7 @@ class RequirementServiceImplTest {
 	@Test
 	void createWithAParentInAnotherFileThrowsAndSavesNothing() {
 		RequirementEntity parentElsewhere = new RequirementEntity(PARENT_ID, UUID.randomUUID(), null, "1", null, null,
-				CREATED_AT, "admin-console");
+				ReviewStatus.APPROVED, null, null, null, CREATED_AT, "admin-console");
 		given(fileRepository.existsById(FILE_ID)).willReturn(true);
 		given(requirementRepository.findById(PARENT_ID)).willReturn(Optional.of(parentElsewhere));
 
@@ -151,7 +177,7 @@ class RequirementServiceImplTest {
 	void findAllWithoutFiltersReturnsEveryRequirement() {
 		given(requirementRepository.findAll()).willReturn(List.of(PARENT, EXISTING));
 
-		assertThat(requirementService.findAll(null, null)).extracting(RegulatoryRequirementResponseDto::id)
+		assertThat(requirementService.findAll(null, null, null)).extracting(RegulatoryRequirementResponseDto::id)
 			.containsExactly(PARENT_ID, ID);
 	}
 
@@ -159,7 +185,7 @@ class RequirementServiceImplTest {
 	void findAllWithAFileReturnsItsRequirements() {
 		given(requirementRepository.findByFileId(FILE_ID)).willReturn(List.of(PARENT, EXISTING));
 
-		assertThat(requirementService.findAll(FILE_ID, null)).extracting(RegulatoryRequirementResponseDto::id)
+		assertThat(requirementService.findAll(FILE_ID, null, null)).extracting(RegulatoryRequirementResponseDto::id)
 			.containsExactly(PARENT_ID, ID);
 	}
 
@@ -167,7 +193,7 @@ class RequirementServiceImplTest {
 	void findAllWithAParentReturnsItsChildren() {
 		given(requirementRepository.findByParentRequirementId(PARENT_ID)).willReturn(List.of(EXISTING));
 
-		assertThat(requirementService.findAll(null, PARENT_ID)).extracting(RegulatoryRequirementResponseDto::id)
+		assertThat(requirementService.findAll(null, PARENT_ID, null)).extracting(RegulatoryRequirementResponseDto::id)
 			.containsExactly(ID);
 	}
 
@@ -176,7 +202,25 @@ class RequirementServiceImplTest {
 		given(requirementRepository.findByFileIdAndParentRequirementId(FILE_ID, PARENT_ID))
 			.willReturn(List.of(EXISTING));
 
-		assertThat(requirementService.findAll(FILE_ID, PARENT_ID)).extracting(RegulatoryRequirementResponseDto::id)
+		assertThat(requirementService.findAll(FILE_ID, PARENT_ID, null)).extracting(RegulatoryRequirementResponseDto::id)
+			.containsExactly(ID);
+	}
+
+	@Test
+	void findAllWithAStatusReturnsOnlyRequirementsInThatStatus() {
+		given(requirementRepository.findAll()).willReturn(List.of(PARENT, EXISTING));
+
+		assertThat(requirementService.findAll(null, null, ReviewStatus.PENDING))
+			.extracting(RegulatoryRequirementResponseDto::id)
+			.containsExactly(PARENT_ID);
+	}
+
+	@Test
+	void findAllWithAFileAndAStatusUsesBothFilters() {
+		given(requirementRepository.findByFileId(FILE_ID)).willReturn(List.of(PARENT, EXISTING));
+
+		assertThat(requirementService.findAll(FILE_ID, null, ReviewStatus.APPROVED))
+			.extracting(RegulatoryRequirementResponseDto::id)
 			.containsExactly(ID);
 	}
 
@@ -186,7 +230,8 @@ class RequirementServiceImplTest {
 
 		assertThat(requirementService.findById(ID)).isEqualTo(new RegulatoryRequirementResponseDto(ID, FILE_ID,
 				PARENT_ID, "164.308(a)(4)(i)", "Isolating health care clearinghouse functions",
-				"Implement policies and procedures.", CREATED_AT, "admin-console"));
+				"Implement policies and procedures.", ReviewStatus.APPROVED, null, null, null, CREATED_AT,
+				"admin-console"));
 	}
 
 	@Test
@@ -199,14 +244,17 @@ class RequirementServiceImplTest {
 
 	@Test
 	void updateChangesProvisionRefHeadingAndTextOnly() {
-		given(requirementRepository.findById(ID)).willReturn(Optional.of(EXISTING));
+		RequirementEntity reviewed = new RequirementEntity(ID, FILE_ID, PARENT_ID, "164.308(a)(4)(i)", "Heading",
+				"Text", ReviewStatus.REJECTED, "expert", REVIEWED_AT, "Too broad", CREATED_AT, "admin-console");
+		given(requirementRepository.findById(ID)).willReturn(Optional.of(reviewed));
 		given(requirementRepository.save(any())).willAnswer(invocation -> invocation.getArgument(0));
 
 		RegulatoryRequirementResponseDto response = requirementService.update(ID,
 				new RegulatoryRequirementUpdateRequestDto("164.308(a)(4)(ii)", null, "Updated text."));
 
 		assertThat(response).isEqualTo(new RegulatoryRequirementResponseDto(ID, FILE_ID, PARENT_ID,
-				"164.308(a)(4)(ii)", null, "Updated text.", CREATED_AT, "admin-console"));
+				"164.308(a)(4)(ii)", null, "Updated text.", ReviewStatus.REJECTED, "expert", REVIEWED_AT, "Too broad",
+				CREATED_AT, "admin-console"));
 	}
 
 	@Test
@@ -229,6 +277,47 @@ class RequirementServiceImplTest {
 				new RegulatoryRequirementUpdateRequestDto("164.308(a)(4)", null, null)))
 			.isInstanceOf(RequirementAlreadyExistsException.class)
 			.hasMessage("A requirement with provision reference '164.308(a)(4)' already exists in file " + FILE_ID);
+	}
+
+	@Test
+	void reviewSavesTheStatusAndReviewFieldsWithTheCurrentTimeAndKeepsTheRest() {
+		given(requirementRepository.findById(ID)).willReturn(Optional.of(EXISTING));
+		given(requirementRepository.save(any())).willAnswer(invocation -> invocation.getArgument(0));
+		Instant before = Instant.now();
+
+		RegulatoryRequirementResponseDto response = requirementService.review(ID,
+				new RegulatoryRequirementReviewRequestDto(ReviewStatus.REJECTED, "expert", "Too broad"));
+
+		then(requirementRepository).should().save(saved.capture());
+		assertThat(saved.getValue()).usingRecursiveComparison()
+			.ignoringFields("reviewedAt")
+			.isEqualTo(new RequirementEntity(ID, FILE_ID, PARENT_ID, "164.308(a)(4)(i)",
+					"Isolating health care clearinghouse functions", "Implement policies and procedures.",
+					ReviewStatus.REJECTED, "expert", null, "Too broad", CREATED_AT, "admin-console"));
+		assertThat(saved.getValue().reviewedAt()).isBetween(before, Instant.now());
+		assertThat(response.status()).isEqualTo(ReviewStatus.REJECTED);
+		assertThat(response.reviewComment()).isEqualTo("Too broad");
+	}
+
+	@Test
+	void reviewToTheCurrentStatusThrowsUnchangedAndSavesNothing() {
+		given(requirementRepository.findById(ID)).willReturn(Optional.of(EXISTING));
+
+		assertThatThrownBy(() -> requirementService.review(ID,
+				new RegulatoryRequirementReviewRequestDto(ReviewStatus.APPROVED, "expert", null)))
+			.isInstanceOf(RequirementStatusUnchangedException.class)
+			.hasMessage("Requirement " + ID + " is already APPROVED.");
+		then(requirementRepository).should(never()).save(any());
+	}
+
+	@Test
+	void reviewWithAnUnknownIdThrowsNotFoundAndSavesNothing() {
+		given(requirementRepository.findById(ID)).willReturn(Optional.empty());
+
+		assertThatThrownBy(() -> requirementService.review(ID,
+				new RegulatoryRequirementReviewRequestDto(ReviewStatus.REJECTED, "expert", null)))
+			.isInstanceOf(RequirementNotFoundException.class);
+		then(requirementRepository).should(never()).save(any());
 	}
 
 	@Test
